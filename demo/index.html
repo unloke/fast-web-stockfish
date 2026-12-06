@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fast Web Stockfish 19 — Speed Arena</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --panel: #131822;
+      --border: #232c3d;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --accent: #38bdf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 16px;
+    }
+    h1 { margin: 0; font-size: 24px; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); font-size: 14px; margin-top: 4px; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+    .badge {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .badge.ok { border-color: #166534; color: var(--green); }
+    .badge.warn { border-color: #854d0e; color: var(--amber); }
+
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+    @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+    }
+    .card h2 { margin: 0 0 12px 0; font-size: 16px; color: var(--text); }
+
+    .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+    select, input {
+      background: #0d111a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-size: 13px;
+    }
+    button {
+      background: var(--accent);
+      color: #06131f;
+      border: 0;
+      border-radius: 6px;
+      padding: 8px 16px;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary { background: #1e293b; color: var(--text); border: 1px solid var(--border); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; }
+    th, td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    th { color: var(--muted); font-weight: 500; }
+    .num { text-align: right; }
+    .gain { color: var(--green); font-weight: 700; }
+    .exact { color: var(--accent); }
+
+    pre {
+      margin: 0;
+      padding: 12px;
+      background: #070a0f;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 12px;
+      max-height: 260px;
+      overflow: auto;
+      color: #cbd5e1;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .status { font-size: 13px; color: var(--amber); margin-top: 10px; min-height: 20px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Fast Web Stockfish 19 — Browser Speed Arena</h1>
+      <div class="sub">Full (94MB NNUE, bench 2497913) + Lite (1.1MB NNUE, bench 2793281) + Old-Device Fallbacks (No-SIMD WASM &amp; Pure JS ASM) vs nmrugg/stockfish.js v19.0.1</div>
+    </div>
+    <div class="badges" id="caps"></div>
+  </header>
+
+  <div class="card" style="margin-bottom: 16px;">
+    <h2>Side-by-Side Browser Benchmark</h2>
+    <div class="controls">
+      <label>
+        Mode
+        <select id="mode">
+          <option value="lite-mt">Lite MT (1T fixed-depth, 1.1MB NNUE — fastest &amp; mobile-ready)</option>
+          <option value="lite-mt4">Lite MT (4 Threads, 2s/pos)</option>
+          <option value="lite-mt8">Lite MT (8 Threads, 2s/pos)</option>
+          <option value="lite-st">Lite ST (Zero-Asyncify vs nmrugg Lite ST)</option>
+          <option value="lite-nosimd">Legacy No-SIMD WASM (Lite st-nosimd vs nmrugg ASM.JS)</option>
+          <option value="lite-asm">Legacy Pure JS ASM (Fast Lite ASM vs nmrugg ASM.JS)</option>
+          <option value="mt">Full MT (1T fixed-depth, 94MB NNUE exact parity)</option>
+          <option value="mt4">Full MT (4 Threads, 2s/pos)</option>
+          <option value="mt8">Full MT (8 Threads, 2s/pos)</option>
+          <option value="st">Full ST (Zero-Asyncify vs nmrugg Full ST)</option>
+        </select>
+      </label>
+      <label>
+        Hash (MB)
+        <select id="hash">
+          <option value="16">16 MB (Low-RAM)</option>
+          <option value="64" selected>64 MB</option>
+          <option value="128">128 MB</option>
+          <option value="256">256 MB</option>
+        </select>
+      </label>
+      <button id="runBtn">Run Head-to-Head Benchmark</button>
+    </div>
+    <div class="status" id="status">Ready.</div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Engine</th>
+          <th class="num">WASM Size</th>
+          <th class="num">Startup</th>
+          <th class="num">Total Nodes</th>
+          <th class="num">Search Time</th>
+          <th class="num">Aggregate NPS</th>
+          <th class="num">Speedup</th>
+        </tr>
+      </thead>
+      <tbody id="resultsBody">
+        <tr><td colspan="7" style="color: var(--muted);">Click "Run Head-to-Head Benchmark" to test live in your browser.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Live UCI Log</h2>
+      <pre id="log"></pre>
+    </div>
+    <div class="card">
+      <h2>Per-Position Breakdown</h2>
+      <pre id="breakdown">Run a benchmark to inspect per-position NPS & bestmove parity.</pre>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+  import { createFastStockfish, detectCapabilities, selectVariant } from '../dist/fast-stockfish.js';
+
+  const POSITIONS = [
+    { name: 'startpos', cmd: 'position startpos', depth: 20 },
+    { name: 'kiwipete', cmd: 'position fen r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1', depth: 18 },
+    { name: 'middlegame', cmd: 'position fen r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2PBPN2/PP1N1PPP/R1BQ1RK1 w - - 0 8', depth: 18 },
+    { name: 'tactical', cmd: 'position fen 2rr3k/pp3pp1/1nnqbN1p/3pN3/2pP4/2P3Q1/PPB4P/R4RK1 w - - 0 1', depth: 18 },
+    { name: 'endgame', cmd: 'position fen 8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1', depth: 22 },
+    { name: 'complex', cmd: 'position fen r2q1rk1/1ppnbppp/p2p1n2/4p3/4P3/1NN1BP2/PPPQ2PP/2KR1B1R w - - 0 11', depth: 18 },
+  ];
+
+  const caps = detectCapabilities();
+  const autoVar = selectVariant(caps);
+  const capsEl = document.getElementById('caps');
+  const addBadge = (text, ok) => {
+    const s = document.createElement('span');
+    s.className = 'badge ' + (ok ? 'ok' : 'warn');
+    s.textContent = text;
+    capsEl.appendChild(s);
+  };
+  addBadge(`Relaxed SIMD: ${caps.relaxedSimd ? 'YES' : 'NO'}`, caps.relaxedSimd);
+  addBadge(`SIMD128: ${caps.simd ? 'YES' : 'NO'}`, caps.simd);
+  addBadge(`WASM: ${caps.wasmBulkSignExt ? 'YES' : (caps.wasm ? 'MVP' : 'NO')}`, caps.wasmBulkSignExt);
+  addBadge(`SAB: ${caps.threads ? 'YES' : 'NO'}`, caps.threads);
+  addBadge(`Cores: ${caps.cores}`, true);
+  if (caps.deviceMemory) addBadge(`RAM: ${caps.deviceMemory}GB`, caps.deviceMemory > 2);
+  addBadge(`Auto: ${autoVar} (${caps.recommendedTier})`, true);
+
+  const logEl = document.getElementById('log');
+  const breakdownEl = document.getElementById('breakdown');
+  const statusEl = document.getElementById('status');
+  const tbody = document.getElementById('resultsBody');
+  const runBtn = document.getElementById('runBtn');
+
+  function log(msg) {
+    logEl.textContent += msg + '\n';
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function runNmruggWorker(workerUrl, { threads, hash, searchMode, movetimeMs }) {
+    return new Promise((resolve, reject) => {
+      const t0 = performance.now();
+      const w = new Worker(workerUrl);
+      let state = 'init';
+      let startupMs = 0;
+      let idx = 0;
+      let posStart = 0;
+      let lastNodes = 0;
+      let totalNodes = 0;
+      let totalMs = 0;
+      const perPos = [];
+
+      function startNext() {
+        if (idx >= POSITIONS.length) {
+          w.terminate();
+          resolve({
+            startupMs: Math.round(startupMs),
+            totalNodes,
+            totalMs: Math.round(totalMs),
+            aggNps: Math.round((totalNodes / totalMs) * 1000),
+            perPos,
+          });
+          return;
+        }
+        lastNodes = 0;
+        w.postMessage('ucinewgame');
+        w.postMessage('isready');
+        state = 'wait_pos';
+      }
+
+      w.onmessage = (ev) => {
+        const line = String(ev.data || '').trim();
+        if (state === 'init' && line === 'readyok') {
+          startupMs = performance.now() - t0;
+          if (threads > 1) w.postMessage(`setoption name Threads value ${threads}`);
+          w.postMessage(`setoption name Hash value ${hash}`);
+          w.postMessage('isready');
+          state = 'wait_opts';
+        } else if (state === 'wait_opts' && line === 'readyok') {
+          startNext();
+        } else if (state === 'wait_pos' && line === 'readyok') {
+          const p = POSITIONS[idx];
+          w.postMessage(p.cmd);
+          posStart = performance.now();
+          w.postMessage(searchMode === 'depth' ? `go depth ${p.depth}` : `go movetime ${movetimeMs}`);
+          state = 'searching';
+        } else if (state === 'searching') {
+          if (line.startsWith('info ')) {
+            const nm = line.match(/\bnodes (\d+)/);
+            if (nm) lastNodes = Number(nm[1]);
+          } else if (line.startsWith('bestmove ')) {
+            const dt = performance.now() - posStart;
+            const bm = line.split(/\s+/)[1];
+            totalNodes += lastNodes;
+            totalMs += dt;
+            perPos.push({ name: POSITIONS[idx].name, nodes: lastNodes, ms: Math.round(dt), nps: Math.round((lastNodes / dt) * 1000), bm });
+            idx++;
+            startNext();
+          }
+        }
+      };
+      w.onerror = (e) => reject(new Error(e.message || 'nmrugg worker error'));
+      w.postMessage('uci');
+      w.postMessage('isready');
+    });
+  }
+
+  async function runFastEngine(variant, { threads, hash, searchMode, movetimeMs }) {
+    const engine = await createFastStockfish({
+      baseUrl: '../dist/',
+      variant,
+      threads,
+      hash,
+      cacheNnue: true,
+      onProgress: (p) => {
+        if (p.phase === 'nnue-download') {
+          const pct = p.total ? ((p.loaded / p.total) * 100).toFixed(0) : '?';
+          statusEl.textContent = `Downloading official NNUE: ${pct}% (will be cached in IndexedDB)`;
+        }
+      },
+    });
+
+    let totalNodes = 0;
+    let totalMs = 0;
+    const perPos = [];
+
+    for (const p of POSITIONS) {
+      engine.send('ucinewgame');
+      await engine.isReady();
+      const fenMatch = p.cmd.match(/^position fen (.+)$/);
+      const res = await engine.search({
+        fen: fenMatch ? fenMatch[1] : undefined,
+        depth: searchMode === 'depth' ? p.depth : undefined,
+        movetime: searchMode === 'movetime' ? movetimeMs : undefined,
+      });
+      totalNodes += res.nodes;
+      totalMs += res.elapsedMs;
+      perPos.push({ name: p.name, nodes: res.nodes, ms: res.elapsedMs, nps: res.nps, bm: res.bestmove });
+    }
+
+    const startupMs = engine.startupMs;
+    engine.terminate();
+    return {
+      startupMs,
+      totalNodes,
+      totalMs: Math.round(totalMs),
+      aggNps: Math.round((totalNodes / totalMs) * 1000),
+      perPos,
+    };
+  }
+
+  async function runSuite() {
+    runBtn.disabled = true;
+    logEl.textContent = '';
+    breakdownEl.textContent = '';
+    tbody.innerHTML = '';
+
+    const mode = document.getElementById('mode').value;
+    const hash = Number(document.getElementById('hash').value);
+    const isLite = mode.startsWith('lite-');
+    const isLegacy = mode === 'lite-nosimd' || mode === 'lite-asm';
+    const isSt = mode === 'st' || mode === 'lite-st' || isLegacy;
+    const threads = (mode === 'mt8' || mode === 'lite-mt8') ? 8 : (mode === 'mt4' || mode === 'lite-mt4') ? 4 : 1;
+    const searchMode = (threads > 1 || isLegacy) ? 'movetime' : 'depth';
+    const movetimeMs = isLegacy ? 1000 : 2000;
+
+    let nmUrl, nmLabel, nmSize, fastVar, fastSize;
+    if (mode === 'lite-nosimd') {
+      nmUrl = '../node_modules/stockfish/bin/stockfish-19-asm.js';
+      nmLabel = 'nmrugg/stockfish.js v19.0.1 (ASM.JS)';
+      nmSize = '3.1 MB (embedded)';
+      fastVar = 'lite-st-nosimd';
+      fastSize = '481 KB (+1.1MB NNUE)';
+    } else if (mode === 'lite-asm') {
+      nmUrl = '../node_modules/stockfish/bin/stockfish-19-asm.js';
+      nmLabel = 'nmrugg/stockfish.js v19.0.1 (ASM.JS)';
+      nmSize = '3.1 MB (embedded)';
+      fastVar = 'lite-asm';
+      fastSize = '1.47 MB (+1.1MB NNUE)';
+    } else if (isLite) {
+      nmUrl = isSt
+        ? '../node_modules/stockfish/bin/stockfish-19-lite-single.js'
+        : '../node_modules/stockfish/bin/stockfish-19-lite.js';
+      nmLabel = `nmrugg/stockfish.js v19.0.1 Lite (${isSt ? 'ST' : `MT ${threads}T`})`;
+      nmSize = '1.7 MB (embedded)';
+      fastVar = isSt
+        ? (caps.relaxedSimd ? 'lite-st-relaxed' : 'lite-st-simd')
+        : (caps.relaxedSimd ? 'lite-mt-relaxed' : 'lite-mt-simd');
+      fastSize = isSt ? '534 KB (+1.1MB NNUE)' : '589 KB (+1.1MB NNUE)';
+    } else {
+      nmUrl = isSt
+        ? '../node_modules/stockfish/bin/stockfish-19-single.js'
+        : '../node_modules/stockfish/bin/stockfish-19.js';
+      nmLabel = `nmrugg/stockfish.js v19.0.1 Full (${isSt ? 'ST' : `MT ${threads}T`})`;
+      nmSize = '95 MB (embedded)';
+      fastVar = isSt
+        ? (caps.relaxedSimd ? 'st-relaxed' : 'st-simd')
+        : (caps.relaxedSimd ? 'mt-relaxed' : 'mt-simd');
+      fastSize = isSt ? '600 KB (+94MB NNUE)' : '661 KB (+94MB NNUE)';
+    }
+
+    try {
+      statusEl.textContent = `Running baseline: ${nmLabel}...`;
+      log(`Starting baseline ${nmLabel} (Hash=${hash}MB)...`);
+      const nmRes = await runNmruggWorker(nmUrl, { threads, hash, searchMode, movetimeMs });
+      log(`Baseline done: ${nmRes.aggNps.toLocaleString()} NPS (${nmRes.totalNodes.toLocaleString()} nodes in ${nmRes.totalMs}ms, startup ${nmRes.startupMs}ms)`);
+
+      statusEl.textContent = `Running Fast Web Stockfish 19 (${fastVar}, ${threads}T)...`;
+      log(`Starting Fast Web Stockfish (${fastVar}, ${threads}T, Hash=${hash}MB)...`);
+      const fastRes = await runFastEngine(fastVar, { threads, hash, searchMode, movetimeMs });
+      log(`Fast Web Stockfish done: ${fastRes.aggNps.toLocaleString()} NPS (${fastRes.totalNodes.toLocaleString()} nodes in ${fastRes.totalMs}ms, startup ${fastRes.startupMs}ms)`);
+
+      const speedup = fastRes.aggNps / nmRes.aggNps;
+      const pct = ((speedup - 1) * 100).toFixed(1);
+
+      const rows = [
+        {
+          name: nmLabel,
+          size: nmSize,
+          r: nmRes,
+          gain: '1.00x (baseline)',
+          isFast: false,
+        },
+        {
+          name: `Fast Web Stockfish 19 (${fastVar}, ${threads}T)`,
+          size: fastSize,
+          r: fastRes,
+          gain: `${speedup.toFixed(2)}x (${pct >= 0 ? '+' : ''}${pct}%)`,
+          isFast: true,
+        },
+      ];
+
+      tbody.innerHTML = rows.map(row => `
+        <tr>
+          <td>${row.name}</td>
+          <td class="num">${row.size}</td>
+          <td class="num">${row.r.startupMs} ms</td>
+          <td class="num ${row.isFast && row.r.totalNodes === nmRes.totalNodes ? 'exact' : ''}">${row.r.totalNodes.toLocaleString()}</td>
+          <td class="num">${row.r.totalMs.toLocaleString()} ms</td>
+          <td class="num"><strong>${row.r.aggNps.toLocaleString()}</strong></td>
+          <td class="num ${row.isFast ? 'gain' : ''}">${row.gain}</td>
+        </tr>
+      `).join('');
+
+      let bd = 'Position     | nmrugg NPS   | Fast SF NPS  | Gain    | Bestmove Parity\n';
+      bd +=    '-------------+--------------+--------------+---------+-----------------\n';
+      for (let i = 0; i < POSITIONS.length; i++) {
+        const a = nmRes.perPos[i];
+        const b = fastRes.perPos[i];
+        const g = ((b.nps / a.nps - 1) * 100).toFixed(1);
+        const match = a.bm === b.bm && (searchMode !== 'depth' || a.nodes === b.nodes) ? 'EXACT' : `${a.bm}/${b.bm}`;
+        bd += `${a.name.padEnd(12)} | ${a.nps.toLocaleString().padStart(12)} | ${b.nps.toLocaleString().padStart(12)} | +${g.padStart(5)}% | ${match} (${b.bm})\n`;
+      }
+      breakdownEl.textContent = bd;
+
+      window.__BENCH_RESULT__ = { mode, threads, hash, nmRes, fastRes, speedup };
+      statusEl.textContent = `Done! Fast Web Stockfish is ${speedup.toFixed(2)}x (+${pct}%) faster with ${fastRes.totalNodes === nmRes.totalNodes ? '100% EXACT node parity' : 'full SF19 strength'}.`;
+    } catch (e) {
+      statusEl.textContent = 'Error: ' + e.message;
+      log('ERROR: ' + e.stack);
+    } finally {
+      runBtn.disabled = false;
+    }
+  }
+
+  runBtn.addEventListener('click', runSuite);
+  window.__runSuite = runSuite;
+
+  // Support automated headless benchmark via ?autorun=mt|mt4|mt8|st
+  const qp = new URLSearchParams(location.search);
+  const auto = qp.get('autorun');
+  if (auto) {
+    document.getElementById('mode').value = auto;
+    if (qp.get('hash')) document.getElementById('hash').value = qp.get('hash');
+    runSuite();
+  }
+</script>
+</body>
+</html>

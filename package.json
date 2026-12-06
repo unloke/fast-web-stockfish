@@ -1,0 +1,20 @@
+{
+  "name": "fast-web-stockfish",
+  "version": "1.0.0",
+  "description": "Universal high-performance WebAssembly & JS Stockfish 19 — Full (bench 2497913) + Lite (1.1MB NNUE, bench 2793281), Relaxed SIMD, SIMD128, scalar WASM MVP, and pure-JS asm.js fallback for every device.",
+  "type": "module",
+  "exports": {
+    ".": "./dist/fast-stockfish.js"
+  },
+  "scripts": {
+    "serve": "node server.mjs",
+    "bench": "node benchmarks/bench_final.mjs",
+    "bench:lite": "node benchmarks/bench_final.mjs lite",
+    "bench:chrome": "node benchmarks/bench_chrome.mjs",
+    "bench:baseline": "node benchmarks/bench_suite.mjs"
+  },
+  "devDependencies": {
+    "stockfish": "^19.0.1"
+  },
+  "license": "GPL-3.0"
+}
