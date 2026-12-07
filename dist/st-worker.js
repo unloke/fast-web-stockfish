@@ -13,6 +13,7 @@ self.onmessage = async (ev) => {
         onError: (line) => self.postMessage({ type: 'err', line }),
       });
       mod.setNnueBuffer(new Uint8Array(msg.nnueBuffer));
+      msg.nnueBuffer = null;
       self.postMessage({ type: 'ready' });
     } else if (msg.type === 'uci' && mod) {
       mod.uci(msg.cmd);

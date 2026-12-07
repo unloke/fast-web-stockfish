@@ -58,6 +58,17 @@ std::string js_getline() {
 extern "C" int __llvm_profile_write_file(void);
 #endif
 
+EM_JS(size_t, js_read_nnue_chunk, (char* dst, size_t offset, size_t maxLen), {
+  dst >>>= 0;
+  offset >>>= 0;
+  maxLen >>>= 0;
+  var src = Module['_nnueSrc'];
+  if (!src || offset >= src.byteLength) return 0;
+  var n = Math.min(maxLen, src.byteLength - offset);
+  HEAPU8.set(src.subarray(offset, offset + n), dst);
+  return n;
+});
+
 extern "C" {
 EMSCRIPTEN_KEEPALIVE void uci(const char* utf8) {
     std::string cmd(utf8);
@@ -71,6 +82,16 @@ EMSCRIPTEN_KEEPALIVE void uci(const char* utf8) {
 #else
         (void)keepGoing;
 #endif
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE void setNnueStream(size_t sz) {
+    if (sz == 0 || !uci_global)
+        return;
+    JsNnueStreamBuf sb(sz);
+    std::istream in(&sb);
+    if (!uci_global->engine.load_big_network(in)) {
+        std::cerr << "ERROR: Failed to load NNUE network from stream (" << sz << " bytes)\n";
     }
 }
 

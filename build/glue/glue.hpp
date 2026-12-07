@@ -24,6 +24,70 @@ struct BufferStream : std::streambuf {
     }
 };
 
+#ifdef FAST_SF_SINGLE_THREADED
+extern "C" size_t js_read_nnue_chunk(char* dst, size_t offset, size_t maxLen);
+
+struct JsNnueStreamBuf : std::streambuf {
+    static constexpr size_t BUF_SIZE = 4096;
+    char   buf[BUF_SIZE];
+    size_t offset = 0;
+    size_t total;
+
+    explicit JsNnueStreamBuf(size_t totalBytes) : total(totalBytes) {
+        setg(buf, buf, buf);
+    }
+
+    int_type underflow() override {
+        if (gptr() < egptr())
+            return traits_type::to_int_type(*gptr());
+        if (offset >= total)
+            return traits_type::eof();
+        size_t n = js_read_nnue_chunk(buf, offset, BUF_SIZE);
+        if (n == 0)
+            return traits_type::eof();
+        offset += n;
+        setg(buf, buf, buf + n);
+        return traits_type::to_int_type(*gptr());
+    }
+
+    std::streamsize xsgetn(char* s, std::streamsize count) override {
+        std::streamsize copied = 0;
+        std::streamsize avail  = egptr() - gptr();
+        if (avail > 0) {
+            std::streamsize take = avail < count ? avail : count;
+            std::memcpy(s, gptr(), static_cast<size_t>(take));
+            gbump(static_cast<int>(take));
+            s += take;
+            count -= take;
+            copied += take;
+        }
+        if (count >= static_cast<std::streamsize>(BUF_SIZE) && offset < total) {
+            size_t rem    = total - offset;
+            size_t toRead = static_cast<size_t>(count) < rem ? static_cast<size_t>(count) : rem;
+            size_t n      = js_read_nnue_chunk(s, offset, toRead);
+            offset += n;
+            s += n;
+            count -= static_cast<std::streamsize>(n);
+            copied += static_cast<std::streamsize>(n);
+        }
+        while (count > 0) {
+            if (gptr() == egptr()) {
+                if (underflow() == traits_type::eof())
+                    break;
+            }
+            std::streamsize rem  = egptr() - gptr();
+            std::streamsize take = rem < count ? rem : count;
+            std::memcpy(s, gptr(), static_cast<size_t>(take));
+            gbump(static_cast<int>(take));
+            s += take;
+            count -= take;
+            copied += take;
+        }
+        return copied;
+    }
+};
+#endif
+
 #ifndef FAST_SF_SINGLE_THREADED
 struct Command {
     enum Type { UCI, NNUE } type;

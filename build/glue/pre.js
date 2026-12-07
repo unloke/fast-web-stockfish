@@ -8,6 +8,15 @@ Module['getRecommendedNnue'] = function() {
 Module['setNnueBuffer'] = function(buf) {
   if (!buf || !buf.byteLength) throw new Error('Invalid NNUE buffer');
   var u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  if (typeof _setNnueStream === 'function') {
+    Module['_nnueSrc'] = u8;
+    try {
+      _setNnueStream(u8.byteLength);
+    } finally {
+      Module['_nnueSrc'] = null;
+    }
+    return;
+  }
   var ptr = _malloc(u8.byteLength);
   if (!ptr) throw new Error('Failed to allocate ' + u8.byteLength + ' bytes for NNUE');
   if (typeof updateMemoryViews === 'function') updateMemoryViews();

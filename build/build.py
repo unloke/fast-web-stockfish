@@ -294,6 +294,152 @@ void Thread::run_custom_job(std::function<void()> f) {
             txt = txt.replace(old_nth, new_nth, 1)
             p.write_text(txt)
 
+    # 11. shm.h + numa.h: eliminate 110MB duplicate Network allocation during Engine() construction on WASM
+    p = src_dir / "shm.h"
+    txt = p.read_text()
+    if "wasm_move_unique_patched" not in txt:
+        old_fb_ctor = """    SharedMemoryBackendFallback(const std::string&, const T& value) :
+        fallback_object(make_unique_large_page<T>(value)) {}"""
+        new_fb_ctor = """#ifdef __wasm__
+    // wasm_move_unique_patched
+    SharedMemoryBackendFallback(const std::string&, const T& value) :
+        fallback_object(std::make_unique<T>(value)) {}
+
+    explicit SharedMemoryBackendFallback(std::unique_ptr<T>&& ptr) :
+        fallback_object(std::move(ptr)) {}
+#else
+    SharedMemoryBackendFallback(const std::string&, const T& value) :
+        fallback_object(make_unique_large_page<T>(value)) {}
+#endif"""
+        assert old_fb_ctor in txt, "shm.h fallback ctor anchor missing"
+        txt = txt.replace(old_fb_ctor, new_fb_ctor, 1)
+
+        old_fb_mem = "    LargePagePtr<T> fallback_object;"
+        new_fb_mem = """#ifdef __wasm__
+    std::unique_ptr<T> fallback_object;
+#else
+    LargePagePtr<T> fallback_object;
+#endif"""
+        assert old_fb_mem in txt, "shm.h fallback member anchor missing"
+        txt = txt.replace(old_fb_mem, new_fb_mem, 1)
+
+        old_swc_ctor = "    SystemWideSharedConstant(const T& value, usize discriminator = 0) {"
+        new_swc_ctor = """#ifdef __wasm__
+    explicit SystemWideSharedConstant(std::unique_ptr<T>&& ptr) :
+        backend(SharedMemoryBackendFallback<T>(std::move(ptr))) {}
+#endif
+
+    SystemWideSharedConstant(const T& value, usize discriminator = 0) {"""
+        assert old_swc_ctor in txt, "shm.h SystemWideSharedConstant ctor anchor missing"
+        txt = txt.replace(old_swc_ctor, new_swc_ctor, 1)
+        p.write_text(txt)
+
+    p = src_dir / "numa.h"
+    txt = p.read_text()
+    if "wasm_no_dup_network_patched" not in txt:
+        old_prep = """    void prepare_replicate_from(std::unique_ptr<T>&& source) {
+        instances.clear();"""
+        new_prep = """    void prepare_replicate_from(std::unique_ptr<T>&& source) {
+#ifdef __wasm__
+        // wasm_no_dup_network_patched
+        instances.clear();
+        instances.emplace_back(SystemWideSharedConstant<T>(std::move(source)));
+        return;
+#endif
+        instances.clear();"""
+        assert old_prep in txt, "numa.h prepare_replicate_from anchor missing"
+        txt = txt.replace(old_prep, new_prep, 1)
+
+        old_on_cfg = """    void on_numa_config_changed() override {
+        // Use the first one as the source. It doesn't matter which one we use,
+        // because they all must be identical, but the first one is guaranteed to exist.
+        auto source = std::make_unique<T>(*instances[0]);
+        prepare_replicate_from(std::move(source));
+    }"""
+        new_on_cfg = """    void on_numa_config_changed() override {
+#ifdef __wasm__
+        if (instances.size() == 1 && instances[0] != nullptr)
+            return;
+#endif
+        // Use the first one as the source. It doesn't matter which one we use,
+        // because they all must be identical, but the first one is guaranteed to exist.
+        auto source = std::make_unique<T>(*instances[0]);
+        prepare_replicate_from(std::move(source));
+    }"""
+        assert old_on_cfg in txt, "numa.h on_numa_config_changed anchor missing"
+        txt = txt.replace(old_on_cfg, new_on_cfg, 1)
+        p.write_text(txt)
+
+    # 12. tt.h / tt.cpp / engine.cpp: avoid redundant TT realloc and defer initial TT alloc on ST
+    p = src_dir / "tt.h"
+    txt = p.read_text()
+    if "is_allocated()" not in txt:
+        old_r = "    void resize(usize mbSize, ThreadPool& threads);"
+        new_r = old_r + "\n    bool is_allocated() const { return table != nullptr; }"
+        assert old_r in txt, "tt.h resize anchor missing"
+        p.write_text(txt.replace(old_r, new_r, 1))
+
+    p = src_dir / "tt.cpp"
+    txt = p.read_text()
+    if "tt_skip_same_size" not in txt:
+        old_tr = """void TranspositionTable::resize(usize mbSize, ThreadPool& threads) {
+    aligned_large_pages_free(table);"""
+        new_tr = """void TranspositionTable::resize(usize mbSize, ThreadPool& threads) {
+    // tt_skip_same_size
+    const usize newClusterCount = mbSize * 1024 * 1024 / sizeof(Cluster);
+    if (table && clusterCount == newClusterCount)
+    {
+        clear(threads);
+        return;
+    }
+    aligned_large_pages_free(table);
+    table = nullptr;"""
+        assert old_tr in txt, "tt.cpp resize anchor missing"
+        p.write_text(txt.replace(old_tr, new_tr, 1))
+
+    if single_threaded:
+        p = src_dir / "engine.cpp"
+        txt = p.read_text()
+        if "lazy_tt_alloc" not in txt:
+            old_rt = """    // Reallocate the hash with the new threadpool size
+    set_tt_size(options["Hash"]);"""
+            new_rt = """    // Reallocate the hash with the new threadpool size (lazy_tt_alloc on ST)
+    if (tt.is_allocated())
+        set_tt_size(options["Hash"]);"""
+            assert old_rt in txt, "engine.cpp resize_threads TT anchor missing"
+            txt = txt.replace(old_rt, new_rt, 1)
+
+            old_go = """void Engine::go(Search::LimitsType& limits) {
+    assert(limits.perft == 0);
+    verify_network();"""
+            new_go = """void Engine::go(Search::LimitsType& limits) {
+    assert(limits.perft == 0);
+    if (!tt.is_allocated())
+        set_tt_size(options["Hash"]);
+    verify_network();"""
+            assert old_go in txt, "engine.cpp go anchor missing"
+            txt = txt.replace(old_go, new_go, 1)
+
+            old_sc = """void Engine::search_clear() {
+    wait_for_search_finished();
+
+    tt.clear(threads);"""
+            new_sc = """void Engine::search_clear() {
+    wait_for_search_finished();
+
+    if (!tt.is_allocated())
+        set_tt_size(options["Hash"]);
+    else
+        tt.clear(threads);"""
+            assert old_sc in txt, "engine.cpp search_clear anchor missing"
+            txt = txt.replace(old_sc, new_sc, 1)
+
+            old_hf = "int Engine::get_hashfull(int maxAge) const { return tt.hashfull(maxAge); }"
+            new_hf = "int Engine::get_hashfull(int maxAge) const { return tt.is_allocated() ? tt.hashfull(maxAge) : 0; }"
+            assert old_hf in txt, "engine.cpp get_hashfull anchor missing"
+            txt = txt.replace(old_hf, new_hf, 1)
+            p.write_text(txt)
+
 
 def compile_sources(work_dir: Path, cxx_flags: list[str], ld_flags: list[str], out_js: Path, env: dict):
     src_dir = work_dir / "src"
@@ -456,6 +602,9 @@ def main():
     parser.add_argument("--pgo-cmd", action="append", default=[])
     parser.add_argument("--wasm-opt", default="")
     parser.add_argument("--initial-memory", type=int, default=0, help="Initial memory in MB (default: 32 for lite, 128 for full)")
+    parser.add_argument("--max-memory", type=int, default=0, help="Maximum memory in MB (default: 256/512 for ST lite/full, 1024/2048 for MT)")
+    parser.add_argument("--stack-size", type=int, default=0, help="Stack size in bytes (default: 1572864 for ST, 3145728 for MT)")
+    parser.add_argument("--malloc", choices=["dlmalloc", "emmalloc"], default="dlmalloc")
     parser.add_argument("--fixed-memory", type=int, default=0, help="If >0, disable ALLOW_MEMORY_GROWTH and use fixed MB")
     parser.add_argument("--extra-cxx", default="")
     parser.add_argument("--extra-ld", default="")
@@ -475,6 +624,13 @@ def main():
 
     if args.initial_memory <= 0:
         args.initial_memory = 32 if args.lite else 128
+    if args.max_memory <= 0:
+        if args.single_threaded:
+            args.max_memory = 256 if args.lite else 512
+        else:
+            args.max_memory = 1024 if args.lite else 2048
+    if args.stack_size <= 0:
+        args.stack_size = 1572864 if args.single_threaded else 3145728
 
     nnue_file = LITE_NNUE_FILE if args.lite else NNUE_FILE
     expected_bench = args.expected_bench
@@ -563,7 +719,8 @@ def main():
         "-sEXPORTED_FUNCTIONS=[_malloc,_main]",
         "-sEXPORTED_RUNTIME_METHODS=[stringToUTF8,UTF8ToString,lengthBytesUTF8,HEAPU8]",
         "-sINCOMING_MODULE_JS_API=[locateFile,print,printErr,wasmMemory,wasmBinary,instantiateWasm,mainScriptUrlOrBlob,onExit]",
-        "-sSTACK_SIZE=3145728",
+        f"-sSTACK_SIZE={args.stack_size}",
+        f"-sMALLOC={args.malloc}",
         "-sSTRICT=1",
     ]
     if args.asmjs:
@@ -573,13 +730,15 @@ def main():
         ld_flags.extend([f"-sINITIAL_MEMORY={mem_bytes}", "-sALLOW_MEMORY_GROWTH=0"])
     else:
         init_bytes = args.initial_memory * 1024 * 1024
-        max_bytes = 1073741824 if args.lite else 2147483648
+        max_bytes = args.max_memory * 1024 * 1024
         ld_flags.extend([
             f"-sINITIAL_MEMORY={init_bytes}",
             "-sALLOW_MEMORY_GROWTH=1",
             f"-sMAXIMUM_MEMORY={max_bytes}",
             "-Wno-pthreads-mem-growth",
         ])
+        if args.single_threaded:
+            ld_flags.append("-sMEMORY_GROWTH_GEOMETRIC_STEP=0")
 
     if args.single_threaded:
         ld_flags.append("-sEXIT_RUNTIME=0")
