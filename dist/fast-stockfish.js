@@ -327,6 +327,7 @@ async function bootVariant(variant, caps, options) {
       });
 
   let usedWorker = false;
+  let canInterrupt = !isSingle;
   if (isSingle && typeof Worker !== 'undefined') {
     try {
       const worker = new Worker(`${baseUrl}st-worker.js`, { type: 'module' });
@@ -338,6 +339,9 @@ async function bootVariant(variant, caps, options) {
       const transferable = isFullOwnBuffer
         ? nnueBytes.buffer
         : nnueBytes.buffer.slice(nnueBytes.byteOffset, nnueBytes.byteOffset + nnueBytes.byteLength);
+      const stopBuffer = caps.threads ? new SharedArrayBuffer(4) : null;
+      const stopFlag = stopBuffer ? new Int32Array(stopBuffer) : null;
+      let searchGen = 0;
 
       await new Promise((resolve, reject) => {
         worker.onmessage = (ev) => {
@@ -348,11 +352,28 @@ async function bootVariant(variant, caps, options) {
           else if (msg.type === 'err') options.onError?.(msg.line);
         };
         worker.onerror = (e) => reject(new Error(e.message || 'Worker error'));
-        worker.postMessage({ type: 'init', moduleUrl, nnueBuffer: transferable }, [transferable]);
+        worker.postMessage(
+          { type: 'init', moduleUrl, nnueBuffer: transferable, stopBuffer },
+          [transferable]
+        );
       });
 
-      sendRaw = (cmd) => worker.postMessage({ type: 'uci', cmd });
+      sendRaw = (cmd) => {
+        const trimmed = String(cmd || '').trim();
+        if (stopFlag && /^stop\b/i.test(trimmed)) {
+          if (searchGen > 0) Atomics.store(stopFlag, 0, searchGen);
+          return;
+        }
+        if (stopFlag && /^go\b/i.test(trimmed)) {
+          searchGen = (searchGen + 1) | 0;
+          if (searchGen <= 0) searchGen = 1;
+          worker.postMessage({ type: 'uci', cmd, gen: searchGen });
+          return;
+        }
+        worker.postMessage({ type: 'uci', cmd });
+      };
       terminateRaw = () => worker.terminate();
+      canInterrupt = Boolean(stopFlag);
       usedWorker = true;
     } catch (workerErr) {
       // Fallback for older browsers without module-worker support
@@ -476,6 +497,7 @@ async function bootVariant(variant, caps, options) {
     tier: isLite ? 'lite' : 'full',
     nnueFilename,
     capabilities: caps,
+    canInterrupt,
     startupMs,
     send,
     stop: () => send('stop'),

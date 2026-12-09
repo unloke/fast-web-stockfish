@@ -440,6 +440,39 @@ void Thread::run_custom_job(std::function<void()> f) {
             txt = txt.replace(old_hf, new_hf, 1)
             p.write_text(txt)
 
+        # 13. search.cpp: lock-free SharedArrayBuffer stop polling on ST
+        p = src_dir / "search.cpp"
+        txt = p.read_text()
+        if "fast_sf_check_stop" not in txt:
+            old_inc = '#include "uci.h"'
+            new_inc = '#include "uci.h"\n\nextern "C" int fast_sf_check_stop();'
+            assert old_inc in txt, "search.cpp uci.h include anchor missing"
+            txt = txt.replace(old_inc, new_inc, 1)
+
+            old_inf = """    while (!threads.stop && (main_manager()->ponder || limits.infinite))
+    {}"""
+            new_inf = """    while (!threads.stop && (main_manager()->ponder || limits.infinite))
+    {
+        if (fast_sf_check_stop())
+            threads.stop = true;
+    }"""
+            assert old_inf in txt, "search.cpp infinite loop anchor missing"
+            txt = txt.replace(old_inf, new_inf, 1)
+
+            old_ct = """    // When using nodes, ensure checking rate is not lower than 0.1% of nodes
+    callsCnt = worker.limits.nodes ? std::min(512, int(worker.limits.nodes / 1024)) : 512;"""
+            new_ct = """    // When using nodes, ensure checking rate is not lower than 0.1% of nodes
+    callsCnt = worker.limits.nodes ? std::min(512, int(worker.limits.nodes / 1024)) : 512;
+
+    if (fast_sf_check_stop())
+    {
+        worker.threads.stop = true;
+        return;
+    }"""
+            assert old_ct in txt, "search.cpp check_time anchor missing"
+            txt = txt.replace(old_ct, new_ct, 1)
+            p.write_text(txt)
+
 
 def compile_sources(work_dir: Path, cxx_flags: list[str], ld_flags: list[str], out_js: Path, env: dict):
     src_dir = work_dir / "src"

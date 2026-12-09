@@ -69,6 +69,19 @@ EM_JS(size_t, js_read_nnue_chunk, (char* dst, size_t offset, size_t maxLen), {
   return n;
 });
 
+EM_JS(int, js_check_stop, (), {
+  var f = Module['_stopFlag'];
+  if (!f) return 0;
+  var v = Atomics.load(f, 0);
+  if (!v) return 0;
+  var g = Module['_activeGen'] | 0;
+  return g ? ((v - g) >= 0 ? 1 : 0) : 1;
+});
+
+extern "C" int fast_sf_check_stop() {
+    return js_check_stop();
+}
+
 extern "C" {
 EMSCRIPTEN_KEEPALIVE void uci(const char* utf8) {
     std::string cmd(utf8);

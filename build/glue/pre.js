@@ -1,6 +1,19 @@
 if (!Module['listen']) Module['listen'] = function(data) { console.log(data); };
 if (!Module['onError']) Module['onError'] = function(data) { console.error(data); };
 
+Module['_stopFlag'] = Module['stopBuffer']
+  ? (Module['stopBuffer'] instanceof Int32Array ? Module['stopBuffer'] : new Int32Array(Module['stopBuffer']))
+  : null;
+Module['_activeGen'] = 0;
+
+Module['setStopBuffer'] = function(buf) {
+  Module['_stopFlag'] = buf ? (buf instanceof Int32Array ? buf : new Int32Array(buf)) : null;
+};
+
+Module['setActiveSearchGen'] = function(gen) {
+  Module['_activeGen'] = gen | 0;
+};
+
 Module['getRecommendedNnue'] = function() {
   return UTF8ToString(_getRecommendedNnue()) || '';
 };
